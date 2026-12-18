@@ -1,9 +1,9 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-  <meta charset="US-ASCII" />
+  <meta charset="US-ASCII">
   <title>Rename7 Web - 7-Bit ASCII &amp; Parity Gate</title>
-  <style type="text/css">
+  <style>
     body { margin: 0; background: #0d1117; color: #c9d1d9; font: 12px monospace; padding: 16px; }
     .box { max-width: 900px; margin: 0 auto; border: 1px solid #30363d; background: #161b22; padding: 14px; }
     h1 { margin: 0 0 6px; font-size: 15px; color: #58a6ff; }
@@ -15,6 +15,7 @@
     }
     label.btn:hover, button:hover { border-color: #58a6ff; }
     input[type="file"] { display: none; }
+    .drop { border: 1px dashed #58a6ff; padding: 12px; text-align: center; margin-bottom: 10px; background: #0d1117; color: #8b949e; }
     table { width: 100%; border-collapse: collapse; background: #0d1117; margin-top: 8px; }
     th, td { border: 1px solid #30363d; padding: 5px 7px; text-align: left; }
     th { background: #21262d; color: #58a6ff; }
@@ -26,7 +27,7 @@
 <body>
 <div class="box">
   <h1>[RENAME7 WEB] Pure HTML/CSS/JS Port + Byte Gate &amp; Parity Table</h1>
-  <div class="sub">Based on Rename7.c (c) 2023 Yutaka Sawada (MIT) | Works offline via file:/// or GitHub Pages</div>
+  <div class="sub">Based on Rename7.c (c) 2023 Yutaka Sawada (MIT) | Strict 7-Bit ASCII</div>
 
   <div class="bar">
     <select id="mode">
@@ -38,23 +39,26 @@
       <option value="127">Text Gate: Strict 7-Bit ASCII (0-127)</option>
       <option value="255">Text Gate: Extended Single-Byte (0-255)</option>
     </select>
-    <label><input type="checkbox" id="opt-space" /> /s Space (%0020)</label>
-    <label><input type="checkbox" id="opt-force" /> /f Force (%0025)</label>
-    <label><input type="checkbox" id="opt-clean" checked="checked" /> Strip BOM &amp; Clean Bytes</label>
+    <label><input type="checkbox" id="opt-space"> /s Space (%0020)</label>
+    <label><input type="checkbox" id="opt-force"> /f Force (%0025)</label>
+    <label><input type="checkbox" id="opt-clean" checked> Strip BOM &amp; Clean Bytes</label>
   </div>
 
   <div class="bar">
-    <label class="btn">1. Pick Local Folder<input id="dir-input" type="file" webkitdirectory="webkitdirectory" multiple="multiple" /></label>
-    <button onclick="exportParity()">2. Export Parity .DAT (0 Errors Only)</button>
+    <label class="btn">1A. Pick Folder<input id="dir-input" type="file" webkitdirectory multiple></label>
+    <label class="btn">1B. Pick Files<input id="file-input" type="file" multiple></label>
+    <button type="button" onclick="exportParity()">2. Export Parity .DAT (0 Errors Only)</button>
     <span id="status">Ready.</span>
   </div>
+
+  <div class="drop" id="drop-zone">Or drag and drop files directly into this box</div>
 
   <table>
     <thead>
       <tr><th>Original Name</th><th>Target Name</th><th>Class</th><th>Bytes</th><th>Max Byte</th><th>CRC32</th><th>Gate</th><th>Action</th></tr>
     </thead>
     <tbody id="tbody">
-      <tr><td colspan="8">Click "1. Pick Local Folder" to scan files locally.</td></tr>
+      <tr><td colspan="8">Use Pick Folder, Pick Files, or Drag &amp; Drop above.</td></tr>
     </tbody>
   </table>
 
@@ -62,7 +66,7 @@
   <pre id="parity-log">Waiting for 0-error scan...</pre>
 </div>
 
-<script type="application/javascript"><![CDATA[
+<script>
   let parityText = "";
   let cachedFiles = [];
 
@@ -139,6 +143,10 @@
     return new Uint8Array(out);
   }
 
+  function escHtml(s) {
+    return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  }
+
   async function processFiles(files) {
     if (!files || !files.length) return;
     cachedFiles = files;
@@ -173,14 +181,14 @@
 
       const tr = document.createElement("tr");
       tr.innerHTML =
-        "<td>" + f.name + "</td>" +
-        "<td>" + targetName + "</td>" +
+        "<td>" + escHtml(f.name) + "</td>" +
+        "<td>" + escHtml(targetName) + "</td>" +
         "<td>" + cls + "</td>" +
         "<td>" + buf.length + "</td>" +
         "<td>" + maxByte + "</td>" +
         "<td>" + sum + "</td>" +
         "<td class='" + (pass ? "ok" : "err") + "'>" + (pass ? "PASS" : "ERR") + "</td>" +
-        "<td><button onclick='saveOne(" + idx + ")'>Save</button></td>";
+        "<td><button type='button' onclick='saveOne(" + idx + ")'>Save</button></td>";
       tbody.appendChild(tr);
     }
 
@@ -233,11 +241,23 @@
   document.getElementById("dir-input").addEventListener("change", function(e) {
     processFiles(Array.from(e.target.files));
   });
-  ["mode", "byte-cap", "opt-space", "opt-force", "opt-clean"].forEach(function(id) {
-    document.getElementById(id).addEventListener("change", function() {
-      processFiles(cachedFiles);
-    });
+  document.getElementById("file-input").addEventListener("change", function(e) {
+    processFiles(Array.from(e.target.files));
   });
-]]></script>
+
+  const dz = document.getElementById("drop-zone");
+  dz.addEventListener("dragover", function(e) { e.preventDefault(); });
+  dz.addEventListener("drop", function(e) {
+    e.preventDefault();
+    if (e.dataTransfer && e.dataTransfer.files) {
+      processFiles(Array.from(e.dataTransfer.files));
+    }
+    });
+["mode", "byte-cap", "opt-space", "opt-force", "opt-clean"].forEach(function(id) {
+document.getElementById(id).addEventListener("change", function() {
+processFiles(cachedFiles);
+});
+});
+</script>
 </body>
 </html>
