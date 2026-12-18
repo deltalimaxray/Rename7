@@ -9,9 +9,12 @@
     h1 { margin: 0 0 6px; font-size: 15px; color: #58a6ff; }
     .sub { color: #8b949e; margin-bottom: 12px; }
     .bar { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin-bottom: 10px; background: #0d1117; padding: 8px; border: 1px solid #30363d; }
-    label { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; }
-    select, button { background: #21262d; color: #c9d1d9; border: 1px solid #30363d; padding: 5px 10px; font: 12px monospace; cursor: pointer; }
-    button:hover { border-color: #58a6ff; }
+    label.btn, button {
+      background: #21262d; color: #c9d1d9; border: 1px solid #30363d;
+      padding: 5px 10px; font: 12px monospace; cursor: pointer; display: inline-block;
+    }
+    label.btn:hover, button:hover { border-color: #58a6ff; }
+    input[type="file"] { display: none; }
     table { width: 100%; border-collapse: collapse; background: #0d1117; margin-top: 8px; }
     th, td { border: 1px solid #30363d; padding: 5px 7px; text-align: left; }
     th { background: #21262d; color: #58a6ff; }
@@ -23,11 +26,10 @@
 <body>
 <div class="box">
   <h1>[RENAME7 WEB] Pure HTML/CSS/JS Port + Byte Gate &amp; Parity Table</h1>
-  <div class="sub">Based on Rename7.c (c) 2023 Yutaka Sawada (MIT) | Extended for 0-127 / 0-255 Byte Audit</div>
+  <div class="sub">Based on Rename7.c (c) 2023 Yutaka Sawada (MIT) | Works offline via file:/// or GitHub Pages</div>
 
   <div class="bar">
     <select id="mode">
-      <option value="check">Check Only (Preview)</option>
       <option value="encode">/e Encode Unicode to %XXXX</option>
       <option value="decode">/d Decode %XXXX to Unicode</option>
       <option value="windows">/w Sanitize Windows Names</option>
@@ -38,21 +40,21 @@
     </select>
     <label><input type="checkbox" id="opt-space" /> /s Space (%0020)</label>
     <label><input type="checkbox" id="opt-force" /> /f Force (%0025)</label>
-    <label><input type="checkbox" id="opt-clean" /> Strip BOM &amp; Clean Bytes</label>
+    <label><input type="checkbox" id="opt-clean" checked="checked" /> Strip BOM &amp; Clean Bytes</label>
   </div>
 
   <div class="bar">
-    <button onclick="openFolder()">1. Pick Local Folder (Read/Write)</button>
+    <label class="btn">1. Pick Local Folder<input id="dir-input" type="file" webkitdirectory="webkitdirectory" multiple="multiple" /></label>
     <button onclick="exportParity()">2. Export Parity .DAT (0 Errors Only)</button>
     <span id="status">Ready.</span>
   </div>
 
   <table>
     <thead>
-      <tr><th>Original Name</th><th>Target Name</th><th>Class</th><th>Bytes</th><th>Max Byte</th><th>CRC32</th><th>Gate</th></tr>
+      <tr><th>Original Name</th><th>Target Name</th><th>Class</th><th>Bytes</th><th>Max Byte</th><th>CRC32</th><th>Gate</th><th>Action</th></tr>
     </thead>
     <tbody id="tbody">
-      <tr><td colspan="7">Click "Pick Local Folder" to run Rename7 + byte audit locally.</td></tr>
+      <tr><td colspan="8">Click "1. Pick Local Folder" to scan files locally.</td></tr>
     </tbody>
   </table>
 
@@ -62,6 +64,7 @@
 
 <script type="application/javascript"><![CDATA[
   let parityText = "";
+  let cachedFiles = [];
 
   const CRC_TABLE = (function() {
     const t = new Uint32Array(256);
@@ -83,7 +86,6 @@
     return "%" + code.toString(16).toUpperCase().padStart(4, "0");
   }
 
-  // Exact Rename7.c encode / decode / windows sanitize logic
   function transformName(name, mode, flagSpace, flagForce) {
     if (mode === "decode") {
       return name.replace(/%([0-9A-F]{4})/g, function(_, h) {
@@ -125,27 +127,21 @@
     return "DATA";
   }
 
-  // Strip UTF-8 BOM (EF BB BF) and clamp >cap bytes in TEXT files if requested
   function cleanBytes(u8, cap, doClean) {
     let start = 0;
-    if (u8.length >= 3 && u8[0] === 0xEF && u8[1] === 0xBB && u8[2] === 0xBF) {
-      start = 3;
-    }
-    if (!doClean) return u8;
+    if (u8.length >= 3 && u8[0] === 0xEF && u8[1] === 0xBB && u8[2] === 0xBF) start = 3;
+    if (!doClean) return u8.slice(start);
     const out = [];
     for (let i = start; i < u8.length; i++) {
       const b = u8[i];
-      out.push(b <= cap ? b : 0x3F); // Replace out-of-range byte with '?' (0x3F)
+      out.push(b <= cap ? b : 0x3F);
     }
     return new Uint8Array(out);
   }
 
-  async function openFolder() {
-    if (!window.showDirectoryPicker) {
-      document.getElementById("status").textContent = "Use Chrome, Edge, or Brave for local folder access.";
-      return;
-    }
-    const dirHandle = await window.showDirectoryPicker({ mode: "readwrite" });
+  async function processFiles(files) {
+    if (!files || !files.length) return;
+    cachedFiles = files;
     const mode = document.getElementById("mode").value;
     const cap = parseInt(document.getElementById("byte-cap").value, 10);
     const flagSpace = document.getElementById("opt-space").checked;
@@ -155,62 +151,45 @@
     const tbody = document.getElementById("tbody");
     tbody.innerHTML = "";
     let errors = 0;
-    let total = 0;
     const buckets = { TEXT: [], MEDIA: [], DATA: [] };
 
-    for await (const [name, handle] of dirHandle.entries()) {
-      if (handle.kind !== "file") continue;
-      total++;
-      const file = await handle.getFile();
-      let buf = new Uint8Array(await file.arrayBuffer());
-      const cls = getClass(name);
-
-      if (cls === "TEXT") {
-        buf = cleanBytes(buf, cap, doClean);
-      }
+    for (let idx = 0; idx < files.length; idx++) {
+      const f = files[idx];
+      let buf = new Uint8Array(await f.arrayBuffer());
+      const cls = getClass(f.name);
+      if (cls === "TEXT") buf = cleanBytes(buf, cap, doClean);
 
       let maxByte = 0;
       for (let i = 0; i < buf.length; i++) if (buf[i] > maxByte) maxByte = buf[i];
 
-      const targetName = (mode === "check")
-        ? transformName(name, "encode", flagSpace, flagForce)
-        : transformName(name, mode, flagSpace, flagForce);
-
+      const targetName = transformName(f.name, mode, flagSpace, flagForce);
       const sum = crc32(buf);
       const nameClean = (transformName(targetName, "encode", flagSpace, flagForce) === targetName);
       const byteClean = (cls !== "TEXT") || (maxByte <= cap);
       const pass = nameClean && byteClean;
       if (!pass) errors++;
 
-      // Write cleaned bytes or renamed file when not in check-only mode
-      if (mode !== "check" && (targetName !== name || (cls === "TEXT" && doClean))) {
-        const newHandle = await dirHandle.getFileHandle(targetName, { create: true });
-        const writable = await newHandle.createWritable();
-        await writable.write(buf);
-        await writable.close();
-        if (targetName !== name) await dirHandle.removeEntry(name);
-      }
-
       buckets[cls].push(cls + "|" + targetName + "|" + buf.length + "|" + sum);
 
       const tr = document.createElement("tr");
       tr.innerHTML =
-        "<td>" + name + "</td>" +
+        "<td>" + f.name + "</td>" +
         "<td>" + targetName + "</td>" +
         "<td>" + cls + "</td>" +
         "<td>" + buf.length + "</td>" +
         "<td>" + maxByte + "</td>" +
         "<td>" + sum + "</td>" +
-        "<td class='" + (pass ? "ok" : "err") + "'>" + (pass ? "PASS" : "ERR") + "</td>";
+        "<td class='" + (pass ? "ok" : "err") + "'>" + (pass ? "PASS" : "ERR") + "</td>" +
+        "<td><button onclick='saveOne(" + idx + ")'>Save</button></td>";
       tbody.appendChild(tr);
     }
 
     document.getElementById("status").textContent =
-      "Scanned: " + total + " | Errors: " + errors + (errors === 0 ? " (READY FOR PARITY)" : " (LOCKED)");
+      "Scanned: " + files.length + " | Errors: " + errors + (errors === 0 ? " (GATE OPEN)" : " (LOCKED)");
 
-    if (errors === 0 && total > 0) {
+    if (errors === 0) {
       parityText = [
-        "# SLATE / RENAME7 CLASS PARITY TABLE (STRICT 7-BIT ASCII)",
+        "# RENAME7 / SLATE CLASS PARITY TABLE (7-BIT ASCII)",
         "# SCHEMA: CLASS|FILENAME|BYTES|CRC32",
         ...buckets.TEXT,
         ...buckets.MEDIA,
@@ -224,14 +203,41 @@
     }
   }
 
+  async function saveOne(idx) {
+    const f = cachedFiles[idx];
+    if (!f) return;
+    const mode = document.getElementById("mode").value;
+    const cap = parseInt(document.getElementById("byte-cap").value, 10);
+    const flagSpace = document.getElementById("opt-space").checked;
+    const flagForce = document.getElementById("opt-force").checked;
+    const doClean = document.getElementById("opt-clean").checked;
+
+    let buf = new Uint8Array(await f.arrayBuffer());
+    if (getClass(f.name) === "TEXT") buf = cleanBytes(buf, cap, doClean);
+    const targetName = transformName(f.name, mode, flagSpace, flagForce);
+
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([buf], { type: "application/octet-stream" }));
+    a.download = targetName;
+    a.click();
+  }
+
   function exportParity() {
     if (!parityText) return;
-    const blob = new Blob([parityText], { type: "text/plain;charset=us-ascii" });
     const a = document.createElement("a");
-    a.href = URL.createObjectURL(blob);
+    a.href = URL.createObjectURL(new Blob([parityText], { type: "text/plain;charset=us-ascii" }));
     a.download = "PARITY_TABLE.DAT";
     a.click();
   }
+
+  document.getElementById("dir-input").addEventListener("change", function(e) {
+    processFiles(Array.from(e.target.files));
+  });
+  ["mode", "byte-cap", "opt-space", "opt-force", "opt-clean"].forEach(function(id) {
+    document.getElementById(id).addEventListener("change", function() {
+      processFiles(cachedFiles);
+    });
+  });
 ]]></script>
 </body>
 </html>
